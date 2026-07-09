@@ -1,8 +1,9 @@
 import { useState } from "react";
-// import Avatar from "../ui/avatar";
+import { Trash2 } from "lucide-react";
 import LiveBadge from "../ui/live-badge";
 
 export interface DuplaResultadoRow {
+  id: number;
   numero: number;
   cabeceiroNome: string;
   hcCabeceiro: number;
@@ -28,6 +29,8 @@ export interface DuplasResultadosTableProps {
   aoVivo?: boolean;
   /** Chamado sempre que um tempo ou o Boi Final é editado, já com os valores recalculados */
   onDuplasChange?: (duplas: DuplaResultadoRow[]) => void;
+  /** Chamado ao clicar no ícone de remover de uma dupla */
+  onRemoverDupla?: (id: number) => void;
 }
 
 function formatTempo(valor: number | null) {
@@ -60,6 +63,7 @@ export default function DuplasResultadosTable({
   duplas: duplasIniciais,
   aoVivo = true,
   onDuplasChange,
+  onRemoverDupla,
 }: DuplasResultadosTableProps) {
   const [duplas, setDuplas] = useState<DuplaResultadoRow[]>(duplasIniciais);
 
@@ -124,7 +128,7 @@ export default function DuplasResultadosTable({
 
       {/* Tabela */}
       <div className="overflow-x-auto">
-        <table className="border-collapse table-fixed text-sm" style={{ width: 1066 }}>
+        <table className="border-collapse table-fixed text-sm" style={{ width: 1110 }}>
           <colgroup>
             <col style={{ width: 40 }} /> {/* # */}
             <col style={{ width: 140 }} /> {/* Cabeceiro */}
@@ -142,6 +146,7 @@ export default function DuplasResultadosTable({
             <col style={{ width: 70 }} /> {/* Boi Final */}
             <col style={{ width: 70 }} /> {/* Média */}
             <col style={{ width: 90 }} /> {/* Para Ganhar */}
+            <col style={{ width: 44 }} /> {/* Ações */}
           </colgroup>
           <thead>
             <tr>
@@ -181,6 +186,9 @@ export default function DuplasResultadosTable({
               <th rowSpan={2} className="border-b border-slate-100 px-2 py-2 text-left text-xs font-semibold text-slate-500">
                 Para Ganhar
               </th>
+              <th rowSpan={2} className="border-b border-slate-100 px-2 py-2 text-center text-xs font-semibold text-slate-500">
+                {""}
+              </th>
             </tr>
             <tr>
               {["1º Boi", "2º Boi", "3º Boi", "4º Boi", "5º Boi"].map((label) => (
@@ -209,7 +217,6 @@ export default function DuplasResultadosTable({
                 </td>
                 <td className="px-2 py-3">
                   <div className="flex items-center gap-2">
-                    {/* <Avatar initials={dupla.pezeiroIniciais} /> */}
                     <span className="font-semibold text-slate-900">
                       {dupla.pezeiroNome}
                     </span>
@@ -277,6 +284,17 @@ export default function DuplasResultadosTable({
                   <span className="rounded-full bg-green-50 px-3 py-1 text-xs font-semibold text-green-700">
                     {formatTempo(dupla.paraGanhar)}
                   </span>
+                </td>
+
+                <td className="px-2 py-3 text-center">
+                  <button
+                    type="button"
+                    aria-label={`Remover dupla de ${dupla.pezeiroNome}`}
+                    onClick={() => onRemoverDupla?.(dupla.id)}
+                    className="rounded-lg p-2 text-slate-400 transition-colors hover:bg-red-50 hover:text-red-500"
+                  >
+                    <Trash2 size={16} />
+                  </button>
                 </td>
               </tr>
             ))}

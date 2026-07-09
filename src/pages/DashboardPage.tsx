@@ -1,59 +1,148 @@
-import { ChevronDown, Download, Dices, UserPlus, BarChart3 } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { Download, Search } from "lucide-react";
 import PageHeader from "../components/layout/page-header";
-import StepBadge from "../components/ui/step-badge";
 import StatBox from "../components/ui/stat-box";
-import DuplasTable, { type DuplaRow } from "../components/dashboard/duplas-table";
-// import RegraBoisPanel from "../components/dashboard/regra-bois-panel";
+import DashboardDuplasTable, {
+  type DashboardDuplaRow,
+} from "../components/dashboard/dashboard-duplas-table";
+import { getDb } from "../lib/db";
+import {
+  buscarDuplasPorCabeceiro,
+  buscarParaGanharDaProva,
+  buscarResumoProva,
+  salvarTempo,
+  salvarBoiFinalCalculado,
+  type ResumoProva,
+} from "../lib/duplas";
+import { useProva } from "../contexts/prova-context";
 
-// Dados de exemplo — substituir pela consulta real (SQLite) quando a lógica for implementada
-const DUPLAS_EXEMPLO: DuplaRow[] = [
-  {
-    numero: 1,
-    pezeiroIniciais: "CM",
-    pezeiroNome: "Carlos Mendes",
-    hcPez: 2.5,
-    hcDupla: 4.5,
-    bois: 2,
-    tempos: [9.234, 8.876, null, null, null],
-    parcial: 18.11,
-    boiFinal: 8.876,
-    media: 9.234,
-    paraGanhar: 6.986,
-  },
-  {
-    numero: 2,
-    pezeiroIniciais: "RL",
-    pezeiroNome: "Rafael Lima",
-    hcPez: 3.0,
-    hcDupla: 5.0,
-    bois: 2,
-    tempos: [10.123, 9.876, null, null, null],
-    parcial: 19.999,
-    boiFinal: 9.876,
-    media: 10.123,
-    paraGanhar: 6.986,
-  },
-  {
-    numero: 3,
-    pezeiroIniciais: "MS",
-    pezeiroNome: "Marcos Souza",
-    hcPez: 2.0,
-    hcDupla: 4.0,
-    bois: 1,
-    tempos: [8.543, null, null, null, null],
-    parcial: 8.543,
-    boiFinal: 8.543,
-    media: 8.543,
-    paraGanhar: 6.986,
-  },
-];
+interface CabeceiroOpcao {
+  id: number;
+  nome: string;
+  hc: number;
+}
+
+function iniciais(nome: string) {
+  const partes = nome.trim().split(/\s+/);
+  const primeira = partes[0]?.[0] ?? "";
+  const ultima = partes.length > 1 ? partes[partes.length - 1][0] : "";
+  return (primeira + ultima).toUpperCase();
+}
 
 export default function DashboardPage() {
+  const { provaId } = useProva();
+
+  const [cabeceiros, setCabeceiros] = useState<CabeceiroOpcao[]>([]);
+  const [cabeceiroId, setCabeceiroId] = useState<number | "">("");
+  const [duplas, setDuplas] = useState<DashboardDuplaRow[]>([]);
+  const [filtroPezeiro, setFiltroPezeiro] = useState("");
+  const [paraGanhar, setParaGanhar] = useState<number | null>(null);
+  const [resumo, setResumo] = useState<ResumoProva>({
+    totalPezeiros: 0,
+    totalDuplas: 0,
+    totalBois: 0,
+  });
+  const [carregando, setCarregando] = useState(true);
+
+  async function carregarCabeceiros() {
+    if (!provaId) return;
+    const db = await getDb();
+    const rows = await db.select<CabeceiroOpcao[]>(
+      "SELECT id, nome, hc FROM cabeceiros WHERE prova_id = $1 ORDER BY nome",
+      [provaId]
+    );
+    setCabeceiros(rows);
+    if (rows.length > 0 && cabeceiroId === "") {
+      setCabeceiroId(rows[0].id);
+    }
+  }
+
+  async function carregarResumoEParaGanhar() {
+    if (!provaId) return;
+    const [r, pg] = await Promise.all([
+      buscarResumoProva(provaId),
+      buscarParaGanharDaProva(provaId),
+    ]);
+    setResumo(r);
+    setParaGanhar(pg);
+  }
+
+  async function carregarDuplasDoCabeceiro() {
+    if (!provaId || !cabeceiroId) {
+      setDuplas([]);
+      return;
+    }
+    setCarregando(true);
+    const rows = await buscarDuplasPorCabeceiro(provaId, cabeceiroId);
+    setDuplas(
+      rows.map((d) => ({
+        id: d.id,
+        numero: d.numero,
+        pezeiroIniciais: iniciais(d.pezeiro_nome),
+        pezeiroNome: d.pezeiro_nome,
+        hcPez: d.hc_pez,
+        hcDupla: d.hc_dupla,
+        bois: d.bois,
+        tempos: [d.tempo_1, d.tempo_2, d.tempo_3, d.tempo_4, d.tempo_5],
+      }))
+    );
+    setCarregando(false);
+  }
+
+  useEffect(() => {
+    carregarCabeceiros();
+    carregarResumoEParaGanhar();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [provaId]);
+
+  useEffect(() => {
+    carregarDuplasDoCabeceiro();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [provaId, cabeceiroId]);
+
+  async function handleTempoChange(duplaId: number, tempoIndex: number, valor: number | null) {
+    await salvarTempo(duplaId, tempoIndex, valor);
+
+    // Recalcula e persiste o novo Boi Final (menor tempo) dessa dupla.
+    setDuplas((prev) => {
+      const atualizado = prev.map((d) => {
+        if (d.id !== duplaId) return d;
+        const novosTempos = [...d.tempos];
+        novosTempos[tempoIndex] = valor;
+        salvarBoiFinalCalculado(duplaId, novosTempos);
+        return { ...d, tempos: novosTempos };
+      });
+      return atualizado;
+    });
+
+    // O "Para Ganhar" é global (prova inteira), então qualquer edição pode mudar o menor tempo geral.
+    const novoParaGanhar = await buscarParaGanharDaProva(provaId!);
+    setParaGanhar(novoParaGanhar);
+  }
+
+  const cabeceiroSelecionado = cabeceiros.find((c) => c.id === cabeceiroId);
+
+  const duplasFiltradas = useMemo(() => {
+    if (!filtroPezeiro.trim()) return duplas;
+    const termo = filtroPezeiro.trim().toLowerCase();
+    return duplas.filter((d) => d.pezeiroNome.toLowerCase().includes(termo));
+  }, [duplas, filtroPezeiro]);
+
+  if (!provaId) {
+    return (
+      <div className="-m-6 min-h-screen bg-slate-50 p-10 lg:-m-10">
+        <p className="text-sm text-slate-500">
+          Selecione uma prova em "Provas" para ver o Dashboard.
+        </p>
+      </div>
+    );
+  }
+
   return (
     <div className="-m-6 min-h-screen bg-slate-50 lg:-m-10">
       <PageHeader
         title="Dashboard"
-        subtitle="Selecione um cabeceiro para montar as duplas com todos os pezeiros"
+        subtitle="Selecione um cabeceiro para ver as duplas com todos os pezeiros"
         action={
           <button className="flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm shadow-blue-600/30 transition-colors hover:bg-blue-700">
             <Download size={16} />
@@ -63,80 +152,69 @@ export default function DashboardPage() {
       />
 
       <div className="space-y-5 p-6 lg:p-10">
-        {/* Linha 1 — Seleção de cabeceiro / dupla / resumo */}
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
-          {/* Card 1 — Selecionar Cabeceiro */}
           <div className="rounded-2xl bg-white p-5 shadow-sm">
-            <div className="mb-4 flex items-center gap-2.5">
-              <StepBadge>1</StepBadge>
-              <h2 className="font-bold text-slate-900">Selecionar Cabeceiro</h2>
-            </div>
-
-            <p className="mb-2 text-xs text-slate-500">Cabeceiro ativo</p>
-            <button className="flex w-full items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-left transition-colors hover:bg-slate-100">
-              <div className="flex items-center gap-2.5">
-                <span className="flex h-8 w-8 items-center justify-center rounded-full bg-blue-100 text-xs font-bold text-blue-600">
-                  JV
-                </span>
-                <span className="text-sm font-semibold text-slate-900">
-                  João Vaqueiro
-                </span>
-                <span className="rounded-md bg-blue-100 px-2 py-0.5 text-xs font-semibold text-blue-600">
-                  HC 2,0
-                </span>
-              </div>
-              <ChevronDown size={18} className="text-slate-400" />
-            </button>
-          </div>
-
-          {/* Card 2 — Escolher Dupla */}
-          <div className="rounded-2xl bg-white p-5 shadow-sm">
-            <div className="mb-4 flex items-center gap-2.5">
-              <StepBadge>2</StepBadge>
-              <h2 className="font-bold text-slate-900">Escolher Dupla</h2>
-            </div>
-
-            <p className="mb-3 text-xs text-slate-500">
-              Selecione manualmente ou sorteie
+            <p className="mb-3 text-xs font-semibold uppercase tracking-widest text-slate-500">
+              1 · Selecionar Cabeceiro
             </p>
-            <div className="flex flex-col gap-2.5 sm:flex-row">
-              <button className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-blue-500 bg-white px-4 py-2.5 text-sm font-semibold text-blue-600 transition-colors hover:bg-blue-50">
-                <UserPlus size={16} />
-                Selecionar Pezeiro
-              </button>
-              <button className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm shadow-blue-600/30 transition-colors hover:bg-blue-700">
-                <Dices size={16} />
-                Sortear Duplas
-              </button>
-            </div>
+            <select
+              value={cabeceiroId}
+              onChange={(e) => setCabeceiroId(e.target.value ? Number(e.target.value) : "")}
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none focus:border-blue-400 focus:bg-white focus:ring-2 focus:ring-blue-100"
+            >
+              <option value="">Selecione...</option>
+              {cabeceiros.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.nome} (HC {c.hc.toFixed(1).replace(".", ",")})
+                </option>
+              ))}
+            </select>
           </div>
 
-          {/* Card 3 — Resumo do Cabeceiro */}
           <div className="rounded-2xl bg-white p-5 shadow-sm">
-            <div className="mb-4 flex items-center gap-2.5">
-              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-blue-100 text-blue-600">
-                <BarChart3 size={15} />
-              </span>
-              <h2 className="font-bold text-slate-900">Resumo do Cabeceiro</h2>
+            <p className="mb-3 text-xs font-semibold uppercase tracking-widest text-slate-500">
+              2 · Selecionar Pezeiro (opcional)
+            </p>
+            <div className="relative">
+              <Search
+                size={16}
+                className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+              />
+              <input
+                type="text"
+                value={filtroPezeiro}
+                onChange={(e) => setFiltroPezeiro(e.target.value)}
+                placeholder="Buscar pezeiro pelo nome..."
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2.5 pl-9 pr-3 text-sm outline-none focus:border-blue-400 focus:bg-white focus:ring-2 focus:ring-blue-100"
+              />
             </div>
+          </div>
 
-            <div className="flex gap-2.5">
-              <StatBox value={10} label="Pezeiros" tone="blue" />
-              <StatBox value={10} label="Duplas" tone="purple" />
-              <StatBox value={40} label="Total Bois" tone="green" />
+          <div className="rounded-2xl bg-white p-5 shadow-sm">
+            <p className="mb-3 text-xs font-semibold uppercase tracking-widest text-slate-500">
+              Resumo da Prova
+            </p>
+            <div className="grid grid-cols-3 gap-2">
+              <StatBox value={resumo.totalPezeiros} label="Pezeiros" tone="blue" />
+              <StatBox value={resumo.totalDuplas} label="Duplas" tone="purple" />
+              <StatBox value={resumo.totalBois} label="Total Bois" tone="green" />
             </div>
           </div>
         </div>
 
-        {/* Linha 2 — Tabela de duplas + regra de bois */}
-        <div className="flex flex-col gap-5 lg:flex-row">
-          <DuplasTable
-            cabeceiroNome="João Vaqueiro"
-            hcCabeceiro={2.0}
-            duplas={DUPLAS_EXEMPLO}
+        {carregando ? (
+          <p className="text-sm text-slate-400">Carregando...</p>
+        ) : !cabeceiroSelecionado ? (
+          <p className="text-sm text-slate-400">Selecione um cabeceiro para ver as duplas.</p>
+        ) : (
+          <DashboardDuplasTable
+            cabeceiroNome={cabeceiroSelecionado.nome}
+            hcCabeceiro={cabeceiroSelecionado.hc}
+            duplas={duplasFiltradas}
+            paraGanhar={paraGanhar}
+            onTempoChange={handleTempoChange}
           />
-          {/* <RegraBoisPanel /> */}
-        </div>
+        )}
       </div>
     </div>
   );

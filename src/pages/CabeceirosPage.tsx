@@ -1,25 +1,47 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import PageHeader from "../components/layout/page-header";
 import StatBox from "../components/ui/stat-box";
 import CabeceiroForm, { type NovoCabeceiro } from "../components/cabeceiros/cabeceiro-form";
 import CabeceirosList, { type Cabeceiro } from "../components/cabeceiros/cabeceiros-list";
-
-// Dados de exemplo — substituir pela consulta real (SQLite) quando a lógica for implementada
-const CABECEIROS_EXEMPLO: Cabeceiro[] = [
-  { id: "1", nome: "João Vaqueiro", hc: 2.0 },
-  { id: "2", nome: "Pedro Alves", hc: 3.5 },
-  { id: "3", nome: "Antônio Silva", hc: 1.5 },
-];
+import { getDb } from "../lib/db";
+import { useProva } from "../contexts/prova-context";
 
 export default function CabeceirosPage() {
-  const [cabeceiros, setCabeceiros] = useState<Cabeceiro[]>(CABECEIROS_EXEMPLO);
+  const { provaId } = useProva();
+  const [cabeceiros, setCabeceiros] = useState<Cabeceiro[]>([]);
+  const [carregando, setCarregando] = useState(true);
 
-  function handleAdd({ nome, hc }: NovoCabeceiro) {
-    setCabeceiros((prev) => [...prev, { id: crypto.randomUUID(), nome, hc }]);
+  async function carregar() {
+    if (!provaId) return;
+    setCarregando(true);
+    const db = await getDb();
+    const rows = await db.select<{ id: number; nome: string; hc: number }[]>(
+      "SELECT id, nome, hc FROM cabeceiros WHERE prova_id = $1 ORDER BY nome",
+      [provaId]
+    );
+    setCabeceiros(rows.map((r) => ({ id: String(r.id), nome: r.nome, hc: r.hc })));
+    setCarregando(false);
   }
 
-  function handleRemove(id: string) {
-    setCabeceiros((prev) => prev.filter((c) => c.id !== id));
+  useEffect(() => {
+    carregar();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [provaId]);
+
+  async function handleAdd({ nome, hc }: NovoCabeceiro) {
+    if (!provaId) return;
+    const db = await getDb();
+    await db.execute(
+      "INSERT INTO cabeceiros (prova_id, nome, hc) VALUES ($1, $2, $3)",
+      [provaId, nome, hc]
+    );
+    await carregar();
+  }
+
+  async function handleRemove(id: string) {
+    const db = await getDb();
+    await db.execute("DELETE FROM cabeceiros WHERE id = $1", [Number(id)]);
+    await carregar();
   }
 
   return (
@@ -30,7 +52,6 @@ export default function CabeceirosPage() {
       />
 
       <div className="space-y-5 p-6 lg:p-10">
-        {/* Linha 1 — Formulário de cadastro + resumo */}
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
           <div className="lg:col-span-2">
             <CabeceiroForm onAdd={handleAdd} />
@@ -44,8 +65,11 @@ export default function CabeceirosPage() {
           </div>
         </div>
 
-        {/* Linha 2 — Lista de cabeceiros cadastrados */}
-        <CabeceirosList cabeceiros={cabeceiros} onRemove={handleRemove} />
+        {carregando ? (
+          <p className="text-sm text-slate-400">Carregando...</p>
+        ) : (
+          <CabeceirosList cabeceiros={cabeceiros} onRemove={handleRemove} />
+        )}
       </div>
     </div>
   );

@@ -1,25 +1,47 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import PageHeader from "../components/layout/page-header";
 import StatBox from "../components/ui/stat-box";
 import PezeiroForm, { type NovoPezeiro } from "../components/pezeiros/pezeiro-form";
 import PezeirosList, { type Pezeiro } from "../components/pezeiros/pezeiros-list";
-
-// Dados de exemplo — substituir pela consulta real (SQLite) quando a lógica for implementada
-const PEZEIROS_EXEMPLO: Pezeiro[] = [
-  { id: "1", nome: "Carlos Mendes", hc: 2.5 },
-  { id: "2", nome: "Rafael Lima", hc: 3.0 },
-  { id: "3", nome: "Marcos Souza", hc: 2.0 },
-];
+import { getDb } from "../lib/db";
+import { useProva } from "../contexts/prova-context";
 
 export default function PezeirosPage() {
-  const [pezeiros, setPezeiros] = useState<Pezeiro[]>(PEZEIROS_EXEMPLO);
+  const { provaId } = useProva();
+  const [pezeiros, setPezeiros] = useState<Pezeiro[]>([]);
+  const [carregando, setCarregando] = useState(true);
 
-  function handleAdd({ nome, hc }: NovoPezeiro) {
-    setPezeiros((prev) => [...prev, { id: crypto.randomUUID(), nome, hc }]);
+  async function carregar() {
+    if (!provaId) return;
+    setCarregando(true);
+    const db = await getDb();
+    const rows = await db.select<{ id: number; nome: string; hc: number }[]>(
+      "SELECT id, nome, hc FROM pezeiros WHERE prova_id = $1 ORDER BY nome",
+      [provaId]
+    );
+    setPezeiros(rows.map((r) => ({ id: String(r.id), nome: r.nome, hc: r.hc })));
+    setCarregando(false);
   }
 
-  function handleRemove(id: string) {
-    setPezeiros((prev) => prev.filter((p) => p.id !== id));
+  useEffect(() => {
+    carregar();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [provaId]);
+
+  async function handleAdd({ nome, hc }: NovoPezeiro) {
+    if (!provaId) return;
+    const db = await getDb();
+    await db.execute(
+      "INSERT INTO pezeiros (prova_id, nome, hc) VALUES ($1, $2, $3)",
+      [provaId, nome, hc]
+    );
+    await carregar();
+  }
+
+  async function handleRemove(id: string) {
+    const db = await getDb();
+    await db.execute("DELETE FROM pezeiros WHERE id = $1", [Number(id)]);
+    await carregar();
   }
 
   return (
@@ -30,7 +52,6 @@ export default function PezeirosPage() {
       />
 
       <div className="space-y-5 p-6 lg:p-10">
-        {/* Linha 1 — Formulário de cadastro + resumo */}
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
           <div className="lg:col-span-2">
             <PezeiroForm onAdd={handleAdd} />
@@ -44,8 +65,11 @@ export default function PezeirosPage() {
           </div>
         </div>
 
-        {/* Linha 2 — Lista de pezeiros cadastrados */}
-        <PezeirosList pezeiros={pezeiros} onRemove={handleRemove} />
+        {carregando ? (
+          <p className="text-sm text-slate-400">Carregando...</p>
+        ) : (
+          <PezeirosList pezeiros={pezeiros} onRemove={handleRemove} />
+        )}
       </div>
     </div>
   );
